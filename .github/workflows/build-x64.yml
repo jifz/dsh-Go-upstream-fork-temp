@@ -1,0 +1,39 @@
+name: x86_64 APK build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build-x64.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x64-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Runner diagnostics
+        run: |
+          set -e
+          uname -a
+          df -h /
+          nproc
+          free -h
+          command -v flutter || true
+          flutter --version || true
+          command -v dart || true
+          java -version || true
+          echo "JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls -la "$ANDROID_SDK_ROOT" || true
+          ls "$ANDROID_SDK_ROOT/platforms" "$ANDROID_SDK_ROOT/build-tools" "$ANDROID_SDK_ROOT/ndk" || true
+          command -v sdkmanager || true
+          command -v cmake || true
+          command -v xz || true
+          command -v gpgv || true
+          df -h /
