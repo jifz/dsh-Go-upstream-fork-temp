@@ -20,6 +20,6 @@ jobs:
           rm -rf /tmp/mirror-work
           git clone --mirror "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/mirror-work
           cd /tmp/mirror-work
-          git show-ref
-          git push --force --mirror "https://x-access-token:${PRIVATE_MIRROR_TOKEN}@github.com/jifz/dsh-Go.git"
-          echo "mirror push complete"
+          git rev-parse refs/heads/main
+          git push --force "https://x-access-token:${PRIVATE_MIRROR_TOKEN}@github.com/jifz/dsh-Go.git" refs/heads/main:refs/heads/main
+          echo "main push complete"
