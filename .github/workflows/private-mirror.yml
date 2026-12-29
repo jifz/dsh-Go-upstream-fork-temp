@@ -1,0 +1,25 @@
+name: Mirror snapshot into private repository
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Mirror refs into the private repository
+        env:
+          PRIVATE_MIRROR_TOKEN: ${{ secrets.PRIVATE_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$PRIVATE_MIRROR_TOKEN"
+          rm -rf /tmp/mirror-work
+          git clone --mirror "https://github.com/${GITHUB_REPOSITORY}.git" /tmp/mirror-work
+          cd /tmp/mirror-work
+          git show-ref
+          git push --force --mirror "https://x-access-token:${PRIVATE_MIRROR_TOKEN}@github.com/jifz/dsh-Go.git"
+          echo "mirror push complete"
