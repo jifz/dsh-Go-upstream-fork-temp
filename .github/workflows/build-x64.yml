@@ -2,38 +2,119 @@ name: x86_64 APK build
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/build-x64.yml']
 
 permissions:
   contents: read
 
 concurrency:
-  group: x64-build
+  group: dsh-x64-apk-${{ github.repository }}
   cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  CI: true
+  PUB_HOSTED_URL: https://pub.dev
+  FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
+  FLUTTER_VERSION: 3.47.7
+  FLUTTER_SHA256: af7455f540df951184c7953fbe3cf884766e7541dacf8571f9f582db03dd6230
+  GRADLE_OPTS: -Xmx5g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
 jobs:
   build:
+    name: Build release x86_64 APK from source
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
-      - name: Runner diagnostics
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install Flutter 3.47.7
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
           uname -a
-          df -h /
           nproc
           free -h
-          command -v flutter || true
-          flutter --version || true
-          command -v dart || true
-          java -version || true
-          echo "JAVA_HOME=$JAVA_HOME ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls -la "$ANDROID_SDK_ROOT" || true
-          ls "$ANDROID_SDK_ROOT/platforms" "$ANDROID_SDK_ROOT/build-tools" "$ANDROID_SDK_ROOT/ndk" || true
-          command -v sdkmanager || true
-          command -v cmake || true
-          command -v xz || true
-          command -v gpgv || true
           df -h /
+          java -version
+          FLUTTER_ROOT="$RUNNER_TEMP/flutter-sdk/flutter"
+          echo "FLUTTER_ROOT=$FLUTTER_ROOT" >> "$GITHUB_ENV"
+          echo "$FLUTTER_ROOT/bin" >> "$GITHUB_PATH"
+          archive="$RUNNER_TEMP/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          curl -fL --retry 3 --retry-delay 3 --connect-timeout 30 --silent --show-error -o "$archive" \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          echo "${FLUTTER_SHA256}  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/flutter-sdk"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/flutter-sdk"
+          rm -f "$archive"
+          git config --global --add safe.directory "$FLUTTER_ROOT"
+          "$FLUTTER_ROOT/bin/flutter" --version
+          "$FLUTTER_ROOT/bin/flutter" config --no-analytics
+
+      - name: Install pinned Android NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --install "ndk;28.2.13676358" "cmake;3.22.1"
+          test -d "$ANDROID_SDK_ROOT/ndk/28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "android_sdk=$ANDROID_SDK_ROOT"
+          ls -1 "$ANDROID_SDK_ROOT/ndk"
+          ls -1 "$ANDROID_SDK_ROOT/cmake"
+
+      - name: Restore verified runtime download cache
+        id: runtime-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: runtime/.cache
+          key: runtime-downloads-v1-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
+          restore-keys: runtime-downloads-v1-
+
+      - name: Build bundled x86_64 Linux runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          bash runtime/build-runtime.sh x86_64
+          echo "runtime build seconds: $((SECONDS - start))"
+          python3 -I tooling/check_runtime_bundle.py x64
+          du -sh runtime/out/x86_64 runtime/.cache
+
+      - name: Save runtime download cache
+        if: always() && steps.runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: runtime/.cache
+          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+
+      - name: Build release APK for x86_64
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          which flutter
+          flutter --version
+          bash tooling/build-apk.sh --release -f x64 --no-companion --no-star
+          echo "APK build seconds: $((SECONDS - start))"
+          apk=app/build/app/outputs/flutter-apk/app-x64-release.apk
+          test -s "$apk"
+          mkdir -p dist
+          cp "$apk" dist/dsh-go-x86_64-release.apk
+          (cd dist && sha256sum dsh-go-x86_64-release.apk > SHA256SUMS)
+          ls -lh dist
+          cat dist/SHA256SUMS
+
+      - name: Keep the installable x86_64 APK and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dsh-go-x86_64-release
+          path: |
+            dist/dsh-go-x86_64-release.apk
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
