@@ -99,7 +99,24 @@ jobs:
           start=$SECONDS
           which flutter
           flutter --version
-          bash tooling/build-apk.sh --release -f x64 --no-companion --no-star
+          set +e
+          bash tooling/build-apk.sh --release -f x64 --no-companion --no-star -- --verbose > /tmp/build-apk-verbose.log 2>&1
+          rc=$?
+          set -e
+          echo "APK build exit code: $rc"
+          echo "--- build log tail ---"
+          tail -n 35 /tmp/build-apk-verbose.log || true
+          if [ "$rc" -ne 0 ]; then
+            echo "--- Gradle failure details ---"
+            tail -n 260 /tmp/build-apk-verbose.log || true
+            echo "--- runner resources ---"
+            df -h / /home/runner /mnt || true
+            free -m || true
+            du -sh app/build /home/runner/.gradle 2>/dev/null || true
+            find app/build/app/outputs -maxdepth 6 -type f -printf '%s %p\n' 2>/dev/null | tail -n 40 || true
+            wc -lc /tmp/build-apk-verbose.log || true
+            exit "$rc"
+          fi
           echo "APK build seconds: $((SECONDS - start))"
           apk=app/build/app/outputs/flutter-apk/app-x64-release.apk
           test -s "$apk"
